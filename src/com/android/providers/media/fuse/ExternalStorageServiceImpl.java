@@ -88,11 +88,17 @@ public final class ExternalStorageServiceImpl extends ExternalStorageService {
                         mediaProvider.getSupportedTranscodingRelativePaths().toArray(new String[0]);
                 final String[] supportedUncachedRelativePaths =
                         mediaProvider.getSupportedUncachedRelativePaths().toArray(new String[0]);
-                FuseDaemon daemon = new FuseDaemon(mediaProvider, this, deviceFd, sessionId,
-                        upperFileSystemPath.getPath(), uncachedMode,
-                        supportedTranscodingRelativePaths, supportedUncachedRelativePaths);
-                daemon.start();
-                sFuseDaemons.put(sessionId, daemon);
+                registerFuseDaemon(sessionId, upperFileSystemPath, deviceFd);
+                try {
+                    FuseDaemon daemon = new FuseDaemon(mediaProvider, this, deviceFd, sessionId,
+                            upperFileSystemPath.getPath(), uncachedMode,
+                            supportedTranscodingRelativePaths, supportedUncachedRelativePaths);
+                    daemon.start();
+                    sFuseDaemons.put(sessionId, daemon);
+                } catch (RuntimeException e) {
+                    unregisterFuseDaemon(sessionId);
+                    throw e;
+                }
             }
         }
     }
@@ -167,7 +173,11 @@ public final class ExternalStorageServiceImpl extends ExternalStorageService {
 
         Log.i(TAG, "Exiting session for id: " + sessionId);
         synchronized (sLock) {
-            return sFuseDaemons.remove(sessionId);
+            FuseDaemon daemon = sFuseDaemons.remove(sessionId);
+            if (daemon != null) {
+                unregisterFuseDaemon(sessionId);
+            }
+            return daemon;
         }
     }
 
@@ -184,6 +194,20 @@ public final class ExternalStorageServiceImpl extends ExternalStorageService {
             return (MediaProvider) cpc.getLocalContentProvider();
         } catch (OperationCanceledException e) {
             throw new IllegalStateException("Failed to acquire MediaProvider", e);
+        }
+    }
+
+    private void registerFuseDaemon(String sessionId, File mountPath,
+            ParcelFileDescriptor deviceFd) {
+        getSystemService(StorageManager.class).registerFuseDaemon(
+                sessionId, mountPath.getPath(), deviceFd);
+    }
+
+    private void unregisterFuseDaemon(String sessionId) {
+        try {
+            getSystemService(StorageManager.class).unregisterFuseDaemon(sessionId);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Failed to unregister FUSE session " + sessionId, e);
         }
     }
 }
